@@ -46,6 +46,30 @@
 pip install -r requirements.txt
 ```
 
+启动前后端分离系统：
+
+```powershell
+python api_server.py --open
+```
+
+也可以直接双击：
+
+```text
+start_airplane_rag.bat
+```
+
+停止服务可以双击：
+
+```text
+stop_airplane_rag.bat
+```
+
+默认访问地址：
+
+```text
+http://127.0.0.1:8000
+```
+
 构建知识库：
 
 ```powershell
@@ -63,6 +87,8 @@ python ask.py "飞控系统的组成和工作原理是什么？"
 ```powershell
 streamlit run app.py
 ```
+
+`app.py` 是早期 Streamlit 演示入口；推荐使用 `api_server.py + frontend/` 的前后端分离版本。
 
 浏览器访问：
 

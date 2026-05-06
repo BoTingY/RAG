@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>航空飞机资料智能问答系统</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">RAG</div>
+          <div>
+            <h1>航空资料问答</h1>
+            <p>结构感知检索增强生成</p>
+          </div>
+        </div>
+
+        <section class="panel">
+          <div class="panel-title">知识库状态</div>
+          <div class="stat-grid">
+            <div>
+              <span>索引</span>
+              <strong id="indexStatus">读取中</strong>
+            </div>
+            <div>
+              <span>知识单元</span>
+              <strong id="chunkCount">0</strong>
+            </div>
+          </div>
+          <button id="buildBtn" class="primary-btn">构建索引</button>
+          <div id="buildMessage" class="build-message"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-title">构建参数</div>
+          <label>
+            <span>知识单元长度</span>
+            <input id="chunkSize" type="number" min="300" max="1200" value="680" />
+          </label>
+          <label>
+            <span>重叠长度</span>
+            <input id="overlap" type="number" min="30" max="240" value="100" />
+          </label>
+          <label>
+            <span>OCR 页数限制</span>
+            <input id="ocrMaxPages" type="number" min="0" value="0" />
+          </label>
+        </section>
+
+        <section class="panel docs-panel">
+          <div class="panel-title">资料文件</div>
+          <div id="docList" class="doc-list"></div>
+        </section>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div>
+            <h2>智能问答</h2>
+            <p>围绕问题召回核心证据、扩展证据，并保留来源追溯</p>
+          </div>
+          <button id="refreshBtn" class="ghost-btn">刷新状态</button>
+        </header>
+
+        <section class="ask-card">
+          <textarea id="questionInput" rows="3" placeholder="请输入问题，例如：气动设计手册主要包含哪些内容？"></textarea>
+          <div class="ask-actions">
+            <label>
+              <span>证据数</span>
+              <input id="topK" type="number" min="3" max="15" value="8" />
+            </label>
+            <button id="askBtn" class="primary-btn">开始问答</button>
+          </div>
+        </section>
+
+        <section class="answer-layout">
+          <article class="answer-panel">
+            <div class="section-heading">回答结果</div>
+            <div id="answerBox" class="answer-box empty-state">暂无回答</div>
+          </article>
+
+          <article class="evidence-panel">
+            <div class="tabs">
+              <button class="tab active" data-tab="evidence">证据</button>
+              <button class="tab" data-tab="prompt">Prompt</button>
+              <button class="tab" data-tab="raw">JSON</button>
+            </div>
+            <div id="evidenceTab" class="tab-pane active"></div>
+            <pre id="promptTab" class="tab-pane"></pre>
+            <pre id="rawTab" class="tab-pane"></pre>
+          </article>
+        </section>
+      </main>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>
+
