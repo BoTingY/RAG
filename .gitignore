@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.streamlit/
+storage/*.pkl
+storage/*.jsonl
+data/docs/*.pdf
+data/docs/*.doc
+data/docs/*.docx
+*.rag.tmp.txt
+_proposal_extracted.txt
+_proposal.txt

@@ -1,0 +1,9 @@
+streamlit
+scikit-learn
+numpy
+pymupdf
+python-docx
+rank-bm25
+faiss-cpu
+sentence-transformers
+requests
