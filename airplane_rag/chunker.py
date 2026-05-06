@@ -16,6 +16,7 @@ HEADING_PATTERNS = [
 
 def parse_sections(doc: Document) -> list[Section]:
     lines = [line.strip() for line in doc.text.splitlines()]
+    page_by_line = infer_page_by_line(lines)
     headings: list[tuple[int, int, str]] = []
     for idx, line in enumerate(lines):
         level = heading_level(line)
@@ -53,8 +54,8 @@ def parse_sections(doc: Document) -> list[Section]:
                 text=body,
                 path=doc.path,
                 parent_id=parents[-1].id if parents else None,
-                page_start=extract_first_page(body),
-                page_end=extract_last_page(body),
+                page_start=extract_first_page(body) or page_by_line[start],
+                page_end=extract_last_page(body) or page_by_line[end - 1],
             )
             sections.append(section)
             parents.append(section)
@@ -88,6 +89,17 @@ def extract_first_page(text: str) -> int | None:
 def extract_last_page(text: str) -> int | None:
     matches = re.findall(r"\[\[PAGE:(\d+)]]", text)
     return int(matches[-1]) if matches else extract_first_page(text)
+
+
+def infer_page_by_line(lines: list[str]) -> list[int | None]:
+    current: int | None = None
+    pages: list[int | None] = []
+    for line in lines:
+        match = re.search(r"\[\[PAGE:(\d+)]]", line)
+        if match:
+            current = int(match.group(1))
+        pages.append(current)
+    return pages
 
 
 def chunk_sections(

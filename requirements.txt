@@ -1,4 +1,6 @@
 streamlit
 scikit-learn
-numpy
+numpy==1.26.4
 pymupdf
+rapidocr-onnxruntime
+opencv-python==4.10.0.84

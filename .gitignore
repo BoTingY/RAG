@@ -3,6 +3,7 @@ __pycache__/
 .streamlit/
 storage/*.pkl
 storage/*.jsonl
+storage/ocr_cache/
 data/docs/*.pdf
 data/docs/*.doc
 data/docs/*.docx

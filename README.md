@@ -36,6 +36,7 @@
 - 重排模型：bge-reranker-base 或 cross-encoder
 - LLM：Qwen2.5、DeepSeek、ChatGLM 或 Ollama 本地模型
 - PDF 解析：PyMuPDF
+- 扫描版 PDF OCR：RapidOCR
 
 ## 快速运行
 
@@ -84,15 +85,17 @@ data/docs/
 - `.md`
 - `.doc/.docx`，需要 Windows + Microsoft Word COM
 
-注意：如果 PDF 是扫描版/图片型 PDF，文件本身没有可提取文本层，需要先 OCR。可选方式：
+注意：如果 PDF 是扫描版/图片型 PDF，系统会自动使用 RapidOCR 进行 OCR，并把结果缓存到 `storage/ocr_cache/`。第一次处理几百页 PDF 会比较慢，后续会复用缓存。
+
+可选参数：
 
 ```powershell
-$env:AIRPLANE_RAG_ENABLE_OCR="1"
-$env:AIRPLANE_RAG_OCR_LANG="chi_sim+eng"
+$env:AIRPLANE_RAG_OCR_DPI="144"
+$env:AIRPLANE_RAG_OCR_MAX_PAGES="50"
 python build_kb.py --docs data/docs
 ```
 
-启用 OCR 前需要系统已安装 Tesseract OCR；对于几百页的大 PDF，建议先用 OCR 软件批量生成带文本层的 PDF，再导入系统。
+如果要处理完整大 PDF，不设置 `AIRPLANE_RAG_OCR_MAX_PAGES` 即可。对于几百页的大 PDF，建议先小页数试跑，确认效果后再跑全量。
 
 如果要安装完整增强依赖：
 
