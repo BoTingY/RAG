@@ -87,6 +87,8 @@ async function buildIndex() {
       chunk_size: Number($("chunkSize").value || 680),
       overlap: Number($("overlap").value || 100),
       ocr_max_pages: ocrMaxPages,
+      embedding: $("embeddingBackend").value,
+      vector_index: $("vectorIndex").value,
     }),
   });
   startStatusPolling();
@@ -113,6 +115,7 @@ async function askQuestion() {
   $("evidenceTab").innerHTML = "";
   $("promptTab").textContent = "";
   $("rawTab").textContent = "";
+  $("traceTab").innerHTML = "";
 
   try {
     const data = await api("/api/ask", {
@@ -124,6 +127,7 @@ async function askQuestion() {
     });
     $("answerBox").textContent = data.answer || "";
     renderEvidence(data.results || []);
+    renderTrace(data.trace || {});
     $("promptTab").textContent = data.generation_prompt || "";
     $("rawTab").textContent = JSON.stringify(data.evidence_packet || data, null, 2);
   } catch (error) {
@@ -132,6 +136,33 @@ async function askQuestion() {
     $("askBtn").disabled = false;
     $("askBtn").textContent = "开始问答";
   }
+}
+
+function renderTrace(trace) {
+  const box = $("traceTab");
+  const docs = trace.document_hits || [];
+  const sections = trace.section_hits || [];
+  const chunks = trace.chunk_candidates || [];
+  box.innerHTML = [
+    traceGroup("文档级召回", docs, (item) => item.title, (item) => `score=${Number(item.score || 0).toFixed(3)} · ${item.doc_id || ""}`),
+    traceGroup("章节级召回", sections, (item) => item.title, (item) => `score=${Number(item.score || 0).toFixed(3)} · ${item.section_id || ""}`),
+    traceGroup("知识单元候选", chunks, (item) => item.section_title, (item) => `score=${Number(item.score || 0).toFixed(3)} · page=${item.page || "未知"} · ${item.chunk_id || ""}`),
+  ].join("");
+}
+
+function traceGroup(title, items, titleFn, metaFn) {
+  if (!items.length) {
+    return `<div class="trace-group"><h3>${escapeHtml(title)}</h3><div class="trace-row"><span>暂无</span></div></div>`;
+  }
+  return `
+    <div class="trace-group">
+      <h3>${escapeHtml(title)}</h3>
+      ${items
+        .slice(0, 12)
+        .map((item) => `<div class="trace-row"><strong>${escapeHtml(titleFn(item))}</strong><span>${escapeHtml(metaFn(item))}</span></div>`)
+        .join("")}
+    </div>
+  `;
 }
 
 function renderEvidence(results) {
@@ -187,4 +218,3 @@ function bindEvents() {
 bindTabs();
 bindEvents();
 startStatusPolling();
-

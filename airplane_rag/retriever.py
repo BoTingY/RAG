@@ -1,78 +1,66 @@
 from __future__ import annotations
 
-import math
 import pickle
-from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
-from .chunker import chunk_sections, parse_sections
-from .loader import load_documents
-from .models import Chunk, Document, SearchResult, Section
+from .dedup import deduplicate_results, lexical_jaccard
+from .evidence import classify_evidence
+from .hierarchical_index import HierarchicalRagIndex
+from .models import Chunk, SearchResult
+from .reranker import BaseReranker, create_reranker
 from .tokenizer import tokenize
 
 
 @dataclass
 class RagIndex:
-    documents: list[Document]
-    sections: list[Section]
-    chunks: list[Chunk]
-    doc_vectorizer: TfidfVectorizer
-    doc_matrix: object
-    section_vectorizer: TfidfVectorizer
-    section_matrix: object
-    chunk_vectorizer: TfidfVectorizer
-    chunk_matrix: object
-    idf: dict[str, float]
-    avgdl: float
+    """Legacy pickle shim for indexes built before the research refactor."""
 
 
 class HybridRetriever:
-    def __init__(self, index: RagIndex):
+    def __init__(
+        self,
+        index: HierarchicalRagIndex,
+        reranker: BaseReranker | None = None,
+        alpha: float = 0.35,
+        beta: float = 0.45,
+        gamma: float = 0.20,
+    ):
+        if not hasattr(index, "chunk_dense"):
+            raise RuntimeError("检测到旧版知识库索引，请重新执行 python build_kb.py --docs data/docs")
         self.index = index
-        self.doc_freq: dict[str, int] = defaultdict(int)
-        for chunk in index.chunks:
-            for token in set(chunk.tokens):
-                self.doc_freq[token] += 1
+        self.reranker = reranker or create_reranker("heuristic")
+        self.alpha = alpha
+        self.beta = beta
+        self.gamma = gamma
+        self.last_trace: dict[str, object] = {}
 
     @classmethod
-    def build(cls, docs_dir: str | Path, chunk_size: int = 680, overlap: int = 100) -> "HybridRetriever":
-        docs = load_documents(docs_dir)
-        sections = [section for doc in docs for section in parse_sections(doc)]
-        chunks = chunk_sections(docs, chunk_size=chunk_size, overlap=overlap)
-        if not chunks:
-            raise ValueError(f"没有在 {docs_dir} 发现可索引文档，请放入 pdf/txt/md/doc/docx 资料。")
-
-        doc_vectorizer = make_vectorizer()
-        doc_matrix = doc_vectorizer.fit_transform([d.title + "\n" + d.text for d in docs])
-        section_vectorizer = make_vectorizer()
-        section_matrix = section_vectorizer.fit_transform([s.title + "\n" + s.text for s in sections])
-        chunk_vectorizer = make_vectorizer()
-        chunk_matrix = chunk_vectorizer.fit_transform([c.section_title + "\n" + c.text for c in chunks])
-
-        n = len(chunks)
-        df = Counter(token for chunk in chunks for token in set(chunk.tokens))
-        idf = {term: math.log(1 + (n - freq + 0.5) / (freq + 0.5)) for term, freq in df.items()}
-        avgdl = float(np.mean([len(c.tokens) or 1 for c in chunks]))
-        return cls(
-            RagIndex(
-                documents=docs,
-                sections=sections,
-                chunks=chunks,
-                doc_vectorizer=doc_vectorizer,
-                doc_matrix=doc_matrix,
-                section_vectorizer=section_vectorizer,
-                section_matrix=section_matrix,
-                chunk_vectorizer=chunk_vectorizer,
-                chunk_matrix=chunk_matrix,
-                idf=idf,
-                avgdl=avgdl,
-            )
+    def build(
+        cls,
+        docs_dir: str | Path,
+        chunk_size: int = 680,
+        overlap: int = 100,
+        embedding: str = "auto",
+        vector_index: str = "auto",
+        embedding_model: str = "BAAI/bge-m3",
+        reranker: str = "heuristic",
+        reranker_model: str = "BAAI/bge-reranker-base",
+        device: str | None = None,
+    ) -> "HybridRetriever":
+        index = HierarchicalRagIndex.build(
+            str(docs_dir),
+            chunk_size=chunk_size,
+            overlap=overlap,
+            embedding=embedding,
+            vector_index=vector_index,
+            embedding_model=embedding_model,
+            device=device,
         )
+        reranker_backend = create_reranker(reranker, model_name=reranker_model, device=device)
+        return cls(index=index, reranker=reranker_backend)
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
@@ -81,152 +69,147 @@ class HybridRetriever:
             pickle.dump(self.index, f)
 
     @classmethod
-    def load(cls, path: str | Path) -> "HybridRetriever":
+    def load(
+        cls,
+        path: str | Path,
+        reranker: str = "heuristic",
+        reranker_model: str = "BAAI/bge-reranker-base",
+        device: str | None = None,
+    ) -> "HybridRetriever":
         with Path(path).open("rb") as f:
             index = pickle.load(f)
-        return cls(index)
+        reranker_backend = create_reranker(reranker, model_name=reranker_model, device=device)
+        return cls(index=index, reranker=reranker_backend)
 
     def search(
         self,
         query: str,
         top_k: int = 8,
-        candidate_k: int = 40,
+        candidate_k: int = 30,
         doc_top_k: int = 5,
         section_top_k: int = 10,
+        return_noise: bool = True,
     ) -> list[SearchResult]:
         if not query.strip():
             return []
 
         doc_hits = self._rank_documents(query, doc_top_k)
-        doc_ids = {self.index.documents[i].id for _, i in doc_hits}
+        doc_ids = {self.index.documents[idx].id for _, idx in doc_hits}
         section_hits = self._rank_sections(query, doc_ids, section_top_k)
-        section_ids = {self.index.sections[i].id for _, i in section_hits}
+        section_ids = {self.index.sections[idx].id for _, idx in section_hits}
 
         candidate_indices = [
-            i
-            for i, chunk in enumerate(self.index.chunks)
+            idx
+            for idx, chunk in enumerate(self.index.chunks)
             if chunk.section_id in section_ids or chunk.document_id in doc_ids
         ]
         if not candidate_indices:
             candidate_indices = list(range(len(self.index.chunks)))
 
-        sparse_scores = self._bm25_scores(query, candidate_indices)
-        dense_scores = self._dense_scores(query, candidate_indices)
+        sparse_scores = self.index.chunk_bm25.score(query, candidate_indices)
+        dense_scores = self.index.chunk_dense.score(query, candidate_indices)
         sparse_norm = normalize(sparse_scores)
         dense_norm = normalize(dense_scores)
-        q_tokens = set(tokenize(query))
 
-        combined = []
-        for pos, i in enumerate(candidate_indices):
-            chunk = self.index.chunks[i]
-            hierarchy = self._hierarchy_score(q_tokens, chunk, doc_hits, section_hits)
-            score = 0.40 * sparse_norm[pos] + 0.50 * dense_norm[pos] + 0.10 * hierarchy
-            combined.append((score, pos, i, hierarchy))
+        doc_score_map = {self.index.documents[idx].id: score for score, idx in doc_hits}
+        section_score_map = {self.index.sections[idx].id: score for score, idx in section_hits}
 
-        candidates = sorted(combined, reverse=True)[: max(top_k, candidate_k)]
+        fused: list[tuple[float, int, int, float]] = []
+        for pos, chunk_idx in enumerate(candidate_indices):
+            chunk = self.index.chunks[chunk_idx]
+            structure = self._structure_score(query, chunk, doc_score_map, section_score_map)
+            score = self.alpha * sparse_norm[pos] + self.beta * dense_norm[pos] + self.gamma * structure
+            fused.append((score, pos, chunk_idx, structure))
+
+        fused_candidates = sorted(fused, reverse=True)[: max(top_k, candidate_k)]
+        self.last_trace = {
+            "document_hits": [
+                {"score": score, "doc_id": self.index.documents[idx].id, "title": self.index.documents[idx].title}
+                for score, idx in doc_hits
+            ],
+            "section_hits": [
+                {
+                    "score": score,
+                    "section_id": self.index.sections[idx].id,
+                    "title": self.index.sections[idx].title,
+                    "document_id": self.index.sections[idx].document_id,
+                }
+                for score, idx in section_hits
+            ],
+            "chunk_candidates": [
+                {
+                    "score": score,
+                    "chunk_id": self.index.chunks[chunk_idx].id,
+                    "section_title": self.index.chunks[chunk_idx].section_title,
+                    "page": self.index.chunks[chunk_idx].page,
+                }
+                for score, _, chunk_idx, _ in fused_candidates
+            ],
+        }
+        rerank_texts = [self.index.chunks[chunk_idx].text for _, _, chunk_idx, _ in fused_candidates]
+        rerank_scores = self.reranker.score(query, rerank_texts)
+
         results: list[SearchResult] = []
-        kept_texts: list[str] = []
-        for _, pos, i, hierarchy in candidates:
-            chunk = self.index.chunks[i]
-            redundancy = max_text_overlap(chunk.text, kept_texts)
-            relation, reason, relation_bonus = classify_relation(
-                query, chunk, sparse_norm[pos], dense_norm[pos], redundancy
-            )
-            rerank = (
-                0.36 * sparse_norm[pos]
-                + 0.42 * dense_norm[pos]
-                + 0.12 * hierarchy
-                + relation_bonus
-                - 0.18 * redundancy
-            )
-            if relation != "noise" or len(results) < top_k:
-                results.append(
-                    SearchResult(
-                        chunk=chunk,
-                        sparse_score=float(sparse_norm[pos]),
-                        dense_score=float(dense_norm[pos]),
-                        hierarchy_score=float(hierarchy),
-                        rerank_score=float(rerank),
-                        relation=relation,
-                        reason=reason,
-                    )
+        previous_texts: list[str] = []
+        for rank_pos, (_, pos, chunk_idx, structure) in enumerate(fused_candidates):
+            chunk = self.index.chunks[chunk_idx]
+            chunk.metadata["index"] = chunk_idx
+            rerank_score = rerank_scores[rank_pos] if rank_pos < len(rerank_scores) else 0.0
+            redundancy = max((lexical_jaccard(chunk.text, text) for text in previous_texts), default=0.0)
+            final_score = 0.72 * rerank_score + 0.18 * structure - 0.10 * redundancy
+            results.append(
+                SearchResult(
+                    chunk=chunk,
+                    sparse_score=float(sparse_norm[pos]),
+                    dense_score=float(dense_norm[pos]),
+                    hierarchy_score=float(structure),
+                    rerank_score=float(final_score),
+                    relation="candidate",
+                    reason=f"reranker={rerank_score:.3f}, redundancy={redundancy:.3f}",
                 )
-                kept_texts.append(chunk.text)
+            )
+            previous_texts.append(chunk.text)
 
-        results.sort(key=lambda r: r.rerank_score, reverse=True)
-        return results[:top_k]
+        results = deduplicate_results(results, vectors=self.index.chunk_dense.vectors, threshold=0.85)
+        results = classify_evidence(query, results)
+        results.sort(key=lambda item: item.rerank_score, reverse=True)
+        if return_noise:
+            return results[:top_k]
+        filtered = [item for item in results if item.relation != "noise"]
+        return filtered[:top_k]
 
     def _rank_documents(self, query: str, top_k: int) -> list[tuple[float, int]]:
-        dense = cosine_similarity(
-            self.index.doc_vectorizer.transform([query]), self.index.doc_matrix
-        ).ravel()
-        sparse = np.array([lexical_score(query, d.title + "\n" + d.text) for d in self.index.documents])
-        scores = 0.42 * np.array(normalize(sparse.tolist())) + 0.58 * np.array(normalize(dense.tolist()))
-        return sorted([(float(score), i) for i, score in enumerate(scores)], reverse=True)[:top_k]
+        sparse = normalize(self.index.doc_bm25.score(query))
+        dense = normalize(self.index.doc_dense.score(query))
+        scores = [self.alpha * sparse[idx] + self.beta * dense[idx] for idx in range(len(dense))]
+        return sorted([(score, idx) for idx, score in enumerate(scores)], reverse=True)[:top_k]
 
     def _rank_sections(self, query: str, doc_ids: set[str], top_k: int) -> list[tuple[float, int]]:
-        dense = cosine_similarity(
-            self.index.section_vectorizer.transform([query]), self.index.section_matrix
-        ).ravel()
-        sparse = np.array([lexical_score(query, s.title + "\n" + s.text) for s in self.index.sections])
-        scores = 0.42 * np.array(normalize(sparse.tolist())) + 0.58 * np.array(normalize(dense.tolist()))
-        hits = [
-            (float(score), i)
-            for i, score in enumerate(scores)
-            if self.index.sections[i].document_id in doc_ids
+        candidate_indices = [
+            idx for idx, section in enumerate(self.index.sections) if section.document_id in doc_ids
         ]
+        sparse = normalize(self.index.section_bm25.score(query, candidate_indices))
+        dense = normalize(self.index.section_dense.score(query, candidate_indices))
+        hits = []
+        for pos, idx in enumerate(candidate_indices):
+            score = self.alpha * sparse[pos] + self.beta * dense[pos] + self.gamma * lexical_score(
+                query, self.index.sections[idx].title
+            )
+            hits.append((score, idx))
         return sorted(hits, reverse=True)[:top_k]
 
-    def _dense_scores(self, query: str, indices: list[int]) -> list[float]:
-        q = self.index.chunk_vectorizer.transform([query])
-        matrix = self.index.chunk_matrix[indices]
-        return cosine_similarity(q, matrix).ravel().tolist()
-
-    def _bm25_scores(self, query: str, indices: list[int], k1: float = 1.5, b: float = 0.75) -> list[float]:
-        q_tokens = tokenize(query)
-        scores: list[float] = []
-        for i in indices:
-            chunk = self.index.chunks[i]
-            tf = Counter(chunk.tokens)
-            dl = len(chunk.tokens) or 1
-            score = 0.0
-            for term in q_tokens:
-                if term not in tf:
-                    continue
-                idf = self.index.idf.get(term, 0.0)
-                freq = tf[term]
-                denom = freq + k1 * (1 - b + b * dl / max(self.index.avgdl, 1))
-                score += idf * (freq * (k1 + 1)) / denom
-            scores.append(score)
-        return scores
-
-    def _hierarchy_score(
+    def _structure_score(
         self,
-        q_tokens: set[str],
+        query: str,
         chunk: Chunk,
-        doc_hits: list[tuple[float, int]],
-        section_hits: list[tuple[float, int]],
+        doc_score_map: dict[str, float],
+        section_score_map: dict[str, float],
     ) -> float:
-        title_tokens = set(tokenize(chunk.document_title + " " + chunk.section_title))
-        if not q_tokens:
-            title_hit = 0.0
-        else:
-            title_hit = len(q_tokens & title_tokens) / max(len(q_tokens), 1)
-        doc_map = {self.index.documents[i].id: score for score, i in doc_hits}
-        section_map = {self.index.sections[i].id: score for score, i in section_hits}
-        doc_score = doc_map.get(chunk.document_id, 0.0)
-        section_score = section_map.get(chunk.section_id, 0.0)
+        title_score = lexical_score(query, f"{chunk.document_title} {chunk.section_title}")
+        doc_score = doc_score_map.get(chunk.document_id, 0.0)
+        section_score = section_score_map.get(chunk.section_id, 0.0)
         level_bonus = max(0.0, 1.0 - (chunk.level - 1) * 0.10)
-        return min(1.0, 0.28 * title_hit + 0.34 * doc_score + 0.28 * section_score + 0.10 * level_bonus)
-
-
-def make_vectorizer() -> TfidfVectorizer:
-    return TfidfVectorizer(
-            analyzer="char_wb",
-            ngram_range=(2, 4),
-            min_df=1,
-            max_features=80000,
-        )
+        return min(1.0, 0.25 * title_score + 0.30 * doc_score + 0.35 * section_score + 0.10 * level_bonus)
 
 
 def lexical_score(query: str, text: str) -> float:
@@ -240,46 +223,8 @@ def lexical_score(query: str, text: str) -> float:
 def normalize(scores: list[float]) -> list[float]:
     if not scores:
         return []
-    arr = np.array(scores, dtype=float)
+    arr = np.asarray(scores, dtype=float)
     lo, hi = float(arr.min()), float(arr.max())
     if hi - lo < 1e-9:
         return [0.0 for _ in scores]
-    return ((arr - lo) / (hi - lo)).tolist()
-
-
-def classify_relation(query: str, chunk: Chunk, sparse: float, dense: float, redundancy: float) -> tuple[str, str, float]:
-    q_tokens = set(tokenize(query))
-    c_tokens = set(chunk.tokens)
-    overlap = len(q_tokens & c_tokens) / max(len(q_tokens), 1)
-    title_overlap = len(q_tokens & set(tokenize(chunk.section_title))) / max(len(q_tokens), 1)
-    maintenance_words = ("维修", "检查", "故障", "测试", "更换", "排故", "异常")
-    principle_words = ("原理", "组成", "控制", "逻辑", "工作", "流程")
-    section_head = chunk.section_title
-    if redundancy > 0.82:
-        return "noise", "与已有证据高度重复", -0.15
-    if ("关联" in chunk.section_title or "相关" in chunk.section_title) and overlap >= 0.08:
-        return "extended", "跨主题资料与问题对象存在关联", 0.06
-    if any(word in query for word in principle_words) and any(word in section_head for word in maintenance_words):
-        if sparse > 0.25 or dense > 0.25:
-            return "extended", "来自维修/检查资料，对原理类问题有补充价值但不是直接答案", 0.03
-        return "noise", "维修/检查内容与当前原理类问题贡献有限", -0.08
-    if any(word in query for word in principle_words) and any(word in chunk.section_title for word in principle_words):
-        return "core", "章节主题与问题意图直接匹配", 0.18
-    if (sparse > 0.50 and dense > 0.32 and overlap >= 0.14) or (title_overlap > 0.20 and dense > 0.25):
-        return "core", "术语命中和语义相似度均较高", 0.18
-    if title_overlap > 0.12 or dense > 0.25 or sparse > 0.32:
-        return "extended", "与问题存在章节、语义或术语关联", 0.08
-    return "noise", "相关性较弱，仅作为低优先级候选", -0.08
-
-
-def max_text_overlap(text: str, previous: list[str]) -> float:
-    if not previous:
-        return 0.0
-    tokens = set(tokenize(text))
-    if not tokens:
-        return 0.0
-    scores = []
-    for item in previous:
-        other = set(tokenize(item))
-        scores.append(len(tokens & other) / max(len(tokens | other), 1))
-    return max(scores) if scores else 0.0
+    return ((arr - lo) / (hi - lo)).astype(float).tolist()

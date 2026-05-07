@@ -71,10 +71,12 @@ class ApiHandler(BaseHTTPRequestHandler):
         chunk_size = int(payload.get("chunk_size") or 680)
         overlap = int(payload.get("overlap") or 100)
         ocr_max_pages = payload.get("ocr_max_pages")
+        embedding = payload.get("embedding") or "auto"
+        vector_index = payload.get("vector_index") or "auto"
 
         thread = threading.Thread(
             target=build_index_job,
-            args=(docs_dir, chunk_size, overlap, ocr_max_pages),
+            args=(docs_dir, chunk_size, overlap, ocr_max_pages, embedding, vector_index),
             daemon=True,
         )
         thread.start()
@@ -96,6 +98,7 @@ class ApiHandler(BaseHTTPRequestHandler):
                     "answer": build_answer(question, results),
                     "evidence_packet": packet,
                     "generation_prompt": build_generation_prompt(question, results),
+                    "trace": retriever.last_trace,
                     "results": [
                         {
                             "chunk_id": r.chunk.id,
@@ -160,7 +163,14 @@ class ApiHandler(BaseHTTPRequestHandler):
         print(f"{self.address_string()} - {fmt % args}")
 
 
-def build_index_job(docs_dir: Path, chunk_size: int, overlap: int, ocr_max_pages: Any) -> None:
+def build_index_job(
+    docs_dir: Path,
+    chunk_size: int,
+    overlap: int,
+    ocr_max_pages: Any,
+    embedding: str,
+    vector_index: str,
+) -> None:
     global RETRIEVER, RETRIEVER_MTIME
     with BUILD_LOCK:
         BUILD_STATE.update(
@@ -179,7 +189,13 @@ def build_index_job(docs_dir: Path, chunk_size: int, overlap: int, ocr_max_pages
             elif "AIRPLANE_RAG_OCR_MAX_PAGES" in os.environ:
                 os.environ.pop("AIRPLANE_RAG_OCR_MAX_PAGES")
 
-            retriever = HybridRetriever.build(docs_dir, chunk_size=chunk_size, overlap=overlap)
+            retriever = HybridRetriever.build(
+                docs_dir,
+                chunk_size=chunk_size,
+                overlap=overlap,
+                embedding=embedding,
+                vector_index=vector_index,
+            )
             retriever.save(INDEX_PATH)
             export_chunks(retriever, CHUNKS_PATH)
             with INDEX_LOCK:
@@ -187,7 +203,7 @@ def build_index_job(docs_dir: Path, chunk_size: int, overlap: int, ocr_max_pages
                 RETRIEVER_MTIME = INDEX_PATH.stat().st_mtime
             BUILD_STATE.update(
                 {
-                    "message": f"构建完成：{len(retriever.index.documents)} 个文档，{len(retriever.index.sections)} 个章节，{len(retriever.index.chunks)} 个知识单元",
+                    "message": f"构建完成：{len(retriever.index.documents)} 个文档，{len(retriever.index.sections)} 个章节，{len(retriever.index.chunks)} 个知识单元；embedding={retriever.index.embedding_backend_name}, index={retriever.index.vector_index_type}",
                     "error": "",
                 }
             )
@@ -280,4 +296,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

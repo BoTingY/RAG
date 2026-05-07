@@ -3,23 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from .models import SearchResult
-
-
-SYSTEM_PROMPT = """你是航空飞机资料智能问答系统。
-请严格依据给定证据回答问题，不允许编造证据外的信息。
-回答时必须按照以下结构输出：
-
-一、核心回答
-二、相关组成或工作流程
-三、扩展说明
-四、来源依据
-
-要求：
-1. 如果证据不足，请明确说明“资料中未检索到充分依据”。
-2. 不要输出与问题无关的维修步骤或操作规范。
-3. 每个关键结论后尽量标注来源编号。
-4. 答案语言应专业、清晰、简洁。
-"""
+from .prompts import SYSTEM_PROMPT
 
 
 def build_evidence_packet(query: str, results: list[SearchResult]) -> dict[str, object]:

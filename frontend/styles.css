@@ -123,7 +123,8 @@ label {
 }
 
 input,
-textarea {
+textarea,
+select {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -140,7 +141,8 @@ textarea {
 }
 
 input:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.12);
 }
@@ -367,6 +369,34 @@ textarea:focus {
   white-space: pre-wrap;
 }
 
+.trace-group {
+  margin-bottom: 16px;
+}
+
+.trace-group h3 {
+  font-size: 14px;
+  margin: 0 0 10px;
+}
+
+.trace-row {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+  background: #fff;
+}
+
+.trace-row strong {
+  display: block;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.trace-row span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 pre {
   margin: 0;
   white-space: pre-wrap;
@@ -406,4 +436,3 @@ pre {
     width: 100%;
   }
 }
-

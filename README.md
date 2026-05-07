@@ -73,13 +73,25 @@ http://127.0.0.1:8000
 构建知识库：
 
 ```powershell
-python build_kb.py --docs data/docs
+python build_kb.py --docs data/docs --embedding bge-m3 --index faiss
+```
+
+如果当前机器暂时没有安装 BGE-M3/FAISS 相关依赖，可以先用轻量实验模式：
+
+```powershell
+python build_kb.py --docs data/docs --embedding tfidf --index numpy
 ```
 
 命令行问答：
 
 ```powershell
 python ask.py "飞控系统的组成和工作原理是什么？"
+```
+
+显示证据包：
+
+```powershell
+python ask.py "飞控系统的组成和工作原理是什么？" --method full --show-evidence
 ```
 
 启动 Web 演示：
@@ -145,5 +157,38 @@ storage/chunks.jsonl
 - 分层混合检索：`airplane_rag/retriever.py`
 - 知识单元切分：`airplane_rag/chunker.py`
 - 文档解析：`airplane_rag/loader.py`
+- BGE-M3 embedding 接口：`airplane_rag/embedding.py`
+- FAISS / dense index：`airplane_rag/faiss_index.py`
+- BM25 稀疏索引：`airplane_rag/bm25_index.py`
+- 三级结构索引：`airplane_rag/hierarchical_index.py`
+- reranker：`airplane_rag/reranker.py`
+- 证据分类：`airplane_rag/evidence.py`
+- 去冗余：`airplane_rag/dedup.py`
 - 证据组织生成：`airplane_rag/generator.py`
 - Web 演示：`app.py`
+
+## 实验脚本
+
+检索对比实验：
+
+```powershell
+python experiments/run_retrieval_eval.py --questions data/qa_dataset/questions.jsonl --annotations data/qa_dataset/annotations.jsonl --methods bm25 dense hybrid hierarchical full
+```
+
+重排与证据分类实验：
+
+```powershell
+python experiments/run_rerank_eval.py --questions data/qa_dataset/questions.jsonl --annotations data/qa_dataset/annotations.jsonl
+```
+
+生成质量导出：
+
+```powershell
+python experiments/run_generation_eval.py --questions data/qa_dataset/questions.jsonl
+```
+
+消融实验：
+
+```powershell
+python experiments/run_ablation.py --questions data/qa_dataset/questions.jsonl --annotations data/qa_dataset/annotations.jsonl
+```

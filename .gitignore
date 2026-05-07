@@ -4,6 +4,7 @@ __pycache__/
 storage/*.pkl
 storage/*.jsonl
 storage/ocr_cache/
+results/*.csv
 data/docs/*.pdf
 data/docs/*.doc
 data/docs/*.docx

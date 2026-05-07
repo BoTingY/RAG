@@ -47,6 +47,22 @@
             <span>OCR 页数限制</span>
             <input id="ocrMaxPages" type="number" min="0" value="0" />
           </label>
+          <label>
+            <span>Embedding</span>
+            <select id="embeddingBackend">
+              <option value="auto">auto</option>
+              <option value="bge-m3">BGE-M3</option>
+              <option value="tfidf">TF-IDF fallback</option>
+            </select>
+          </label>
+          <label>
+            <span>向量索引</span>
+            <select id="vectorIndex">
+              <option value="auto">auto</option>
+              <option value="faiss">FAISS</option>
+              <option value="numpy">NumPy</option>
+            </select>
+          </label>
         </section>
 
         <section class="panel docs-panel">
@@ -84,10 +100,12 @@
           <article class="evidence-panel">
             <div class="tabs">
               <button class="tab active" data-tab="evidence">证据</button>
+              <button class="tab" data-tab="trace">检索路径</button>
               <button class="tab" data-tab="prompt">Prompt</button>
               <button class="tab" data-tab="raw">JSON</button>
             </div>
             <div id="evidenceTab" class="tab-pane active"></div>
+            <div id="traceTab" class="tab-pane"></div>
             <pre id="promptTab" class="tab-pane"></pre>
             <pre id="rawTab" class="tab-pane"></pre>
           </article>
@@ -97,4 +115,3 @@
     <script src="/app.js"></script>
   </body>
 </html>
-
